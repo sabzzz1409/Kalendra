@@ -538,10 +538,16 @@ header{display:flex;align-items:flex-end;justify-content:space-between;padding:4
       render();runSearch();refreshStorage();
     });
   }
+  function plainSave(name,blob){
+    var u=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=u;a.download=name;a.style.display='none';
+    document.body.appendChild(a);a.click();
+    setTimeout(function(){if(a.parentNode)a.parentNode.removeChild(a);URL.revokeObjectURL(u);},120000);
+    return Promise.resolve({status:'unconfirmed'});
+  }
   var busy=false;
   $('xzip').addEventListener('click',function(){
     if(busy)return;
-    if(!dl){xmsg.textContent='Downloads are not available in this view.';return;}
     if(!window.JSZip){xmsg.textContent='The ZIP library did not load. Check your connection.';return;}
     var ks=allKeys(),saved=false;
     if(!ks.length){xmsg.textContent='Nothing to export.';return;}
@@ -559,14 +565,25 @@ header{display:flex;align-items:flex-end;justify-content:space-between;padding:4
       return z.generateAsync({type:'blob',compression:'STORE'});
     }).then(function(b){
       xmsg.textContent='Waiting for you to save\u2026';
-      return dl.save({filename:'swipecal-backup_'+rangeLabel()+'.zip',data:b});
+      var fn='swipecal-backup_'+rangeLabel()+'.zip';
+      return dl?dl.save({filename:fn,data:b}):plainSave(fn,b);
     }).then(function(r){
+      if(r&&r.status==='unconfirmed'){
+        busy=false;
+        xmsg.textContent='ZIP download started. Your data has not been cleared yet.';
+        askConfirm('Clear all data now?','Only continue if the ZIP finished downloading and you can open it.',function(){
+          clearAll().then(function(){updateInfo();xmsg.textContent='All notes and files were cleared from this device.';})
+          .catch(function(){xmsg.textContent='Clearing the data failed.';});
+        });
+        throw {stop:true};
+      }
       if(!r||r.status!=='saved')throw {message:'The download was not confirmed.'};
       saved=true;
       return clearAll();
     }).then(function(){
       busy=false;updateInfo();xmsg.textContent='Saved. All notes and files were cleared from this device.';
     }).catch(function(e){
+      if(e&&e.stop)return;
       busy=false;
       if(saved)xmsg.textContent='ZIP saved, but clearing the data failed. Nothing else was changed.';
       else if(e&&e.code==='declined')xmsg.textContent='Cancelled. Nothing was deleted.';
